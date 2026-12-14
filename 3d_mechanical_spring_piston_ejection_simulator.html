@@ -1,0 +1,1339 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D 機械系スプリング・ピストン射出物理シミュレーター (GLSL / Three.js)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Noto+Sans+JP:wght@400;500;700&display=swap');
+
+    :root {
+      color-scheme: dark;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background-color: #090d16;
+      color: #e2e8f0;
+      font-family: 'Noto Sans JP', 'Inter', sans-serif;
+      user-select: none;
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* カスタムスクロールバー */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.5);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(100, 116, 139, 0.5);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(148, 163, 184, 0.8);
+    }
+
+    /* スライダーカスタマイズ */
+    input[type="range"].mech-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      background: #1e293b;
+      border-radius: 9999px;
+      outline: none;
+      border: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    input[type="range"].mech-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: #38bdf8;
+      border: 2px solid #0f172a;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.65);
+      cursor: pointer;
+      transition: transform 0.12s ease, background-color 0.12s ease;
+    }
+    input[type="range"].mech-slider::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+      background: #7dd3fc;
+    }
+    input[type="range"].mech-slider.amber::-webkit-slider-thumb {
+      background: #f59e0b;
+      box-shadow: 0 0 10px rgba(245, 158, 11, 0.65);
+    }
+    input[type="range"].mech-slider.emerald::-webkit-slider-thumb {
+      background: #10b981;
+      box-shadow: 0 0 10px rgba(16, 185, 129, 0.65);
+    }
+    input[type="range"].mech-slider.rose::-webkit-slider-thumb {
+      background: #f43f5e;
+      box-shadow: 0 0 10px rgba(244, 63, 94, 0.65);
+    }
+
+    .glass-panel {
+      background: rgba(11, 17, 30, 0.82);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    }
+
+    #canvas-container {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    #sim-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-container" class="relative w-screen h-screen overflow-hidden">
+    <canvas id="sim-canvas"></canvas>
+
+    <!-- 上部ヘッダー & クイックアクション -->
+    <header class="pointer-events-none absolute top-0 left-0 right-0 z-20 flex flex-wrap items-center justify-between gap-2 p-3 md:p-4">
+      <div class="pointer-events-auto glass-panel rounded-xl px-3.5 py-2 flex items-center gap-3">
+        <div class="h-3 w-3 rounded-full bg-sky-400 shadow-[0_0_12px_#38bdf8] animate-pulse"></div>
+        <div>
+          <h1 class="text-xs sm:text-sm md:text-base font-bold tracking-wide text-slate-100">
+            SPRING &amp; PISTON EJECTION SIMULATOR
+          </h1>
+          <p class="text-[10px] sm:text-xs text-slate-400">
+            押しバネ・引きバネ・後方キャリッジ・ピストン質量系 3D物理演算 (GLSL Shader)
+          </p>
+        </div>
+      </div>
+
+      <!-- シミュレーション操作ボタン群 -->
+      <div class="pointer-events-auto glass-panel rounded-xl p-1.5 flex flex-wrap items-center gap-1.5">
+        <button id="btn-fire" class="px-3.5 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 active:scale-95 text-slate-950 font-bold text-xs sm:text-sm transition shadow-[0_0_16px_rgba(56,189,248,0.45)] cursor-pointer">
+          ↓ ひっぱるとスタート (Space)
+        </button>
+        <button id="btn-pause" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 font-medium text-xs sm:text-sm border border-slate-600/50 transition cursor-pointer">
+          一時停止
+        </button>
+        <button id="btn-reset" class="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 active:scale-95 text-amber-300 font-medium text-xs sm:text-sm border border-amber-400/40 transition cursor-pointer">
+          ↺ 再装填 (R)
+        </button>
+        <button id="btn-autofire" class="px-3 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 font-medium text-xs sm:text-sm border border-slate-600/40 transition cursor-pointer" data-active="false">
+          🔁 自動サイクル: OFF
+        </button>
+        <button id="btn-heatmap" class="px-3 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-rose-300 font-medium text-xs sm:text-sm border border-rose-500/30 transition cursor-pointer" data-active="false">
+          🔥 応力ヒートマップ: OFF
+        </button>
+        <button id="btn-toggle-ui" class="lg:hidden px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-600/50 cursor-pointer">
+          パネル切替
+        </button>
+      </div>
+    </header>
+
+    <!-- カメラプリセットバー（下部中央） -->
+    <div class="pointer-events-auto glass-panel rounded-xl px-2.5 py-1.5 fixed bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 max-w-[95vw] overflow-x-auto">
+      <span class="text-[11px] text-slate-400 px-1.5 hidden sm:inline">視点:</span>
+      <button data-cam="overview" class="cam-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-sky-500/25 text-sky-300 border border-sky-400/40 transition cursor-pointer whitespace-nowrap">
+        全体俯瞰
+      </button>
+      <button data-cam="launch" class="cam-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700 transition cursor-pointer whitespace-nowrap">
+        射出ゾーン拡大
+      </button>
+      <button data-cam="latch" class="cam-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700 transition cursor-pointer whitespace-nowrap">
+        ラッチ＆バネ拡大
+      </button>
+      <button data-cam="side" class="cam-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700 transition cursor-pointer whitespace-nowrap">
+        真横断面ビュー
+      </button>
+    </div>
+
+    <!-- 右側コントロール＆テレメトリパネル -->
+    <aside id="control-drawer" class="pointer-events-auto glass-panel fixed top-16 right-3 bottom-14 z-20 w-[calc(100vw-1.5rem)] sm:w-[400px] lg:w-[420px] rounded-2xl p-3.5 flex flex-col gap-3 overflow-y-auto transition-transform duration-300 translate-x-0">
+
+      <!-- リアルタイム速度・力学テレメトリ -->
+      <section class="rounded-xl bg-slate-950/75 border border-slate-800/90 p-3">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-sky-400 flex items-center gap-1.5">
+            <span>🔵</span> 青い丸 射出速度・リアルタイム計測
+          </h2>
+          <span id="sim-status-badge" class="mono text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+            LATCHED (待機中)
+          </span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2 mb-2.5">
+          <div class="rounded-lg bg-slate-900/90 border border-slate-800 p-2.5">
+            <div class="text-[10px] text-slate-400">青い丸 瞬時速度</div>
+            <div id="val-vel-inst" class="mono text-lg font-bold text-sky-300">0.000 <span class="text-xs font-normal">m/s</span></div>
+            <div id="val-vel-alt" class="mono text-[10px] text-slate-400">0.00 mm/ms · 0.0 km/h</div>
+          </div>
+          <div class="rounded-lg bg-slate-900/90 border border-slate-800 p-2.5">
+            <div class="text-[10px] text-slate-400">最大射出速度 (Peak)</div>
+            <div id="val-vel-peak" class="mono text-lg font-bold text-amber-300">0.000 <span class="text-xs font-normal">m/s</span></div>
+            <div id="val-vel-peak-alt" class="mono text-[10px] text-slate-400">0.00 mm/ms · 0.0 km/h</div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-3 gap-1.5 text-center mb-2.5">
+          <div class="rounded-lg bg-slate-900/70 border border-slate-800/80 p-1.5">
+            <div class="text-[10px] text-slate-400">本体速度 v_body</div>
+            <div id="val-body-vel" class="mono text-xs font-semibold text-slate-200">0.00 m/s</div>
+          </div>
+          <div class="rounded-lg bg-slate-900/70 border border-slate-800/80 p-1.5">
+            <div class="text-[10px] text-slate-400">上部ピストン相対速</div>
+            <div id="val-piston-vel" class="mono text-xs font-semibold text-emerald-300">0.00 m/s</div>
+          </div>
+          <div class="rounded-lg bg-slate-900/70 border border-slate-800/80 p-1.5">
+            <div class="text-[10px] text-slate-400">青い丸 運動エネ</div>
+            <div id="val-ke" class="mono text-xs font-semibold text-blue-300">0.00 J</div>
+          </div>
+        </div>
+
+        <!-- ライブ波形グラフ（青い丸速度・本体速度・合力） -->
+        <div class="relative rounded-lg bg-slate-950 border border-slate-800 overflow-hidden">
+          <div class="flex items-center justify-between px-2 py-1 text-[10px] text-slate-400 border-b border-slate-800/70">
+            <span>波形モニター (時間経過)</span>
+            <div class="flex items-center gap-2">
+              <span class="text-sky-400">■ 青い丸速度</span>
+              <span class="text-slate-200">■ 本体速度</span>
+              <span class="text-amber-400">■ 駆動合力</span>
+            </div>
+          </div>
+          <canvas id="graph-canvas" class="w-full h-24 block"></canvas>
+        </div>
+      </section>
+
+      <!-- プリセットシナリオ -->
+      <section class="rounded-xl bg-slate-950/75 border border-slate-800/90 p-3">
+        <div class="text-[11px] font-bold text-slate-300 mb-2">プリセット構成（クリックで即反映・発射）</div>
+        <div class="grid grid-cols-3 gap-1.5">
+          <button data-preset="snap_launch" class="preset-btn px-2 py-1.5 rounded-lg bg-slate-800/90 hover:bg-sky-500/20 hover:border-sky-400/50 border border-slate-700 text-[11px] font-medium text-slate-200 transition cursor-pointer">
+            ⚡ 強押しバネ射出
+          </button>
+          <button data-preset="pull_assist" class="preset-btn px-2 py-1.5 rounded-lg bg-slate-800/90 hover:bg-amber-500/20 hover:border-amber-400/50 border border-slate-700 text-[11px] font-medium text-slate-200 transition cursor-pointer">
+            🧲 引きバネ牽引強
+          </button>
+          <button data-preset="piston_whip" class="preset-btn px-2 py-1.5 rounded-lg bg-slate-800/90 hover:bg-emerald-500/20 hover:border-emerald-400/50 border border-slate-700 text-[11px] font-medium text-slate-200 transition cursor-pointer">
+            🔄 上部ピストン振動
+          </button>
+        </div>
+      </section>
+
+      <!-- パラメータ入力（数値入力＋スライダー連動） -->
+      <div class="flex flex-col gap-2.5 pb-2">
+
+        <!-- 1. 左側：押し出しバネ (→ 方向) -->
+        <section class="rounded-xl bg-slate-950/75 border border-sky-500/25 p-3">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-xs font-bold text-sky-300">① 左側 押しバネ (→ 本体を押す)</h3>
+            <span class="text-[10px] text-slate-400">左壁〜本体左面</span>
+          </div>
+
+          <div class="space-y-2.5">
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <label for="push-k" class="text-slate-300">バネ定数 k_push [N/m]</label>
+                <input id="num-push-k" type="number" min="100" max="25000" step="50" value="5400" class="mono w-24 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-right text-xs text-sky-300" />
+              </div>
+              <input id="push-k" type="range" min="100" max="25000" step="50" value="5400" class="mech-slider" />
+            </div>
+
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <label for="push-preload" class="text-slate-300">初期圧縮量 Δx_push [mm]</label>
+                <input id="num-push-preload" type="number" min="5" max="140" step="1" value="75" class="mono w-24 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-right text-xs text-sky-300" />
+              </div>
+              <input id="push-preload" type="range" min="5" max="140" step="1" value="75" class="mech-slider" />
+            </div>
+
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <label for="push-damp" class="text-slate-300">減衰係数 c_push [Ns/m]</label>
+                <input id="num-push-damp" type="number" min="0" max="120" step="0.5" value="5.5" class="mono w-24 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-right text-xs text-sky-300" />
+              </div>
+              <input id="push-damp" type="range" min="0" max="120" step="0.5" value="5.5" class="mech-slider" />
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. 右側：引きバネ (← 方向・右壁アンカー) -->
+        <section class="rounded-xl bg-slate-950/75 border border-amber-500/25 p-3">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-xs font-bold text-amber-300">② 右側 引きバネ (← 右壁へ引く)</h3>
+            <span class="text-[10px] text-slate-400">上部ブロック〜右垂直壁</span>
+          </div>
+
+          <div class="space-y-2.5">
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <label for="pull-k" class="text-slate-300">引きバネ定数 k_pull [N/m]</label>
+                <input id="num-pull-k" type="number" min="50" max="20000" step="50" value="2400" class="mono w-24 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-right text-xs text-amber-300" />
+              </div>
+              <input id="pull-k" type="range" min="50" max="20000" step="50" value="2400" class="mech-slider amber" />
+            </div>
+
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <label for="pull-stretch" class="text-slate-300">初期伸張・予張力 Δx_pull [mm]</label>
+                <input id="num-pull-stretch" type="number" min="0" max="140" step="1" value="55" class="mono w-24 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-right text-xs text-amber-300" />
+              </div>
+              <input id="pull-stretch" type="range" min="0" max="140" step="1" value="55" class="mech-slider amber" />
+            </div>
+
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <label for="pull-damp" class="text-slate-300">引きバネ減衰 c_pull [Ns/m]</label>
+                <input id="num-pull-damp" type="number" min="0" max="120" step="0.5" value="6.5" class="mono w-24 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-right text-xs text-amber-300" />
+              </div>
+              <input id="pull-damp" type="range" min="0" max="120" step="0.5" value="6.5" class="mech-slider amber" />
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. 本体キャリッジ & 上部ピストン機構 -->
+        <section class="rounded-xl bg-slate-950/75 border border-emerald-500/25 p-3">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-xs font-bold text-emerald-300">③ 本体質量 &amp; 上部ピストン機構</h3>
+            <span class="text-[10px] text-slate-400">スライド本体＋上部マウント</span>
+          </div>
+
+          <div class="space-y-2.5">
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <label for="body-mass" class="text-slate-300">本体キャリッジ質量 m_body [kg]</label>
+                <input id="num-body-mass" type="number" min="0.2" max="20" step="0.05" value="1.60" class="mono w-24 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-right text-xs text-emerald-300" />
+              </div>
+              <input id="body-mass" type="range" min="0.2" max="20" step="0.05" value="1.60" class="mech-slider emerald" />
+            </div>
+
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <label for="piston-mass" class="text-slate-300">上部ピストン質量 m_piston [kg]</label>
+                <input id="num-piston-mass" type="number" min="0.05" max="10" step="0.05" value="0.65" class="mono w-24 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-right text-xs text-emerald-300" />
+              </div>
+              <input id="piston-mass" type="range" min="0.05" max="10" step="0.05" value="0.65" class="mech-slider emerald" />
+            </div>
+
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <label for="piston-k" class="text-slate-300">ピストンバネ強度 k_piston [N/m]</label>
+                <input id="num-piston-k" type="number" min="100" max="20000" step="50" value="3200" class="mono w-24 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-right text-xs text-emerald-300" />
+              </div>
+              <input id="piston-k" type="range" min="100" max="20000" step="50" value="3200" class="mech-slider emerald" />
+            </div>
+
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <label for="piston-offset" class="text-slate-300">ピストン初期オフセット [mm]</label>
+                <input id="num-piston-offset" type="number" min="-50" max="50" step="1" value="12" class="mono w-24 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-right text-xs text-emerald-300" />
+              </div>
+              <input id="piston-offset" type="range" min="-50" max="50" step="1" value="12" class="mech-slider emerald" />
+            </div>
+
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <label for="piston-damp" class="text-slate-300">ピストン減衰 c_piston [Ns/m]</label>
+                <input id="num-piston-damp" type="number" min="0" max="100" step="0.5" value="4.0" class="mono w-24 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-right text-xs text-emerald-300" />
+              </div>
+              <input id="piston-damp" type="range" min="0" max="100" step="0.5" value="4.0" class="mech-slider emerald" />
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. 飛ばす青い丸（Blue Ball）＆ レール摩擦 -->
+        <section class="rounded-xl bg-slate-950/75 border border-blue-500/30 p-3">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-xs font-bold text-blue-300">④ 青い丸（被射出球） &amp; ガイド摩擦</h3>
+            <span class="text-[10px] text-slate-400">本体右面から射出</span>
+          </div>
+
+          <div class="space-y-2.5">
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <label for="ball-mass" class="text-slate-300">青い丸 質量 m_ball [kg]</label>
+                <input id="num-ball-mass" type="number" min="0.05" max="10" step="0.05" value="0.45" class="mono w-24 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-right text-xs text-blue-300" />
+              </div>
+              <input id="ball-mass" type="range" min="0.05" max="10" step="0.05" value="0.45" class="mech-slider" />
+            </div>
+
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <label for="ball-radius" class="text-slate-300">青い丸 半径 r_ball [mm]</label>
+                <input id="num-ball-radius" type="number" min="15" max="90" step="1" value="38" class="mono w-24 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-right text-xs text-blue-300" />
+              </div>
+              <input id="ball-radius" type="range" min="15" max="90" step="1" value="38" class="mech-slider" />
+            </div>
+
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <label for="restitution" class="text-slate-300">衝突反発係数 e [0.0〜1.0]</label>
+                <input id="num-restitution" type="number" min="0" max="1" step="0.02" value="0.88" class="mono w-24 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-right text-xs text-blue-300" />
+              </div>
+              <input id="restitution" type="range" min="0" max="1" step="0.02" value="0.88" class="mech-slider" />
+            </div>
+
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <label for="friction" class="text-slate-300">レール摩擦係数 μ</label>
+                <input id="num-friction" type="number" min="0" max="0.8" step="0.01" value="0.03" class="mono w-24 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-right text-xs text-blue-300" />
+              </div>
+              <input id="friction" type="range" min="0" max="0.8" step="0.01" value="0.03" class="mech-slider" />
+            </div>
+          </div>
+        </section>
+
+      </div>
+    </aside>
+  </div>
+
+  <!-- Three.js & OrbitControls -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. スケッチ準拠の物理シミュレーション状態とパラメータ
+      // =========================================================================
+      // 配置（左 -> 右）:
+      // - 左側固定壁: 押しバネ（k_push）の左端
+      // - 本体キャリッジ (xBody, vBody): 下部レール上を右方向へスライド。底面に「↓ひっぱるとスタート」ラッチピン
+      // - 上部ピストン/マウント (xPiston, vPiston): 本体上面のガイド上をバネ（k_piston）で相対変位・振動
+      // - 右側引きバネ (k_pull): 上部マウントから右側の垂直壁（RIGHT_WALL_X）へ伸び、右方向へ引く
+      // - 青い丸 (xBall, vBall): 本体右面の前方に置かれ、本体が前進して衝突すると右方へ弾き飛ばされる
+
+      const params = {
+        pushK: 5400,
+        pushPreloadMm: 75,
+        pushDamp: 5.5,
+        pullK: 2400,
+        pullStretchMm: 55,
+        pullDamp: 6.5,
+        bodyMass: 1.60,
+        pistonMass: 0.65,
+        pistonK: 3200,
+        pistonOffsetMm: 12,
+        pistonDamp: 4.0,
+        ballMass: 0.45,
+        ballRadiusMm: 38,
+        restitution: 0.88,
+        friction: 0.03,
+        autoFire: false,
+        heatmap: false
+      };
+
+      const LEFT_WALL_X = -1.65;
+      const RIGHT_WALL_X = 2.65;
+      const LATCHED_BODY_X = -0.55;
+      const INITIAL_BALL_X = 0.25;
+      const BALL_STOP_X = 2.45;
+
+      const state = {
+        time: 0,
+        phase: 'LATCHED', // 'LATCHED' | 'RUNNING' | 'LAUNCHED'
+        paused: false,
+        latchPullAnim: 0, // 0..1 ラッチ下引きアニメーション
+        xBody: LATCHED_BODY_X,
+        vBody: 0,
+        xPiston: LATCHED_BODY_X + 0.012,
+        vPiston: 0,
+        xBall: INITIAL_BALL_X,
+        vBall: 0,
+        ballSpin: 0,
+        peakBallVel: 0,
+        currentNetForce: 0,
+        history: [],
+        maxHistory: 260,
+        autoFireTimer: 0
+      };
+
+      function getBallRadiusMeters() {
+        return params.ballRadiusMm * 0.001;
+      }
+
+      function resetSimulation() {
+        state.time = 0;
+        state.phase = 'LATCHED';
+        state.latchPullAnim = 0;
+        state.xBody = LATCHED_BODY_X;
+        state.vBody = 0;
+        state.xPiston = LATCHED_BODY_X + params.pistonOffsetMm * 0.001;
+        state.vPiston = 0;
+        state.xBall = INITIAL_BALL_X;
+        state.vBall = 0;
+        state.ballSpin = 0;
+        state.peakBallVel = 0;
+        state.currentNetForce = 0;
+        state.history = [];
+        state.autoFireTimer = 0;
+        updateStatusBadge('LATCHED (↓ひっぱるとスタート)', 'emerald');
+        updateTelemetryUI();
+      }
+
+      function pullLatchToStart() {
+        if (state.phase === 'LAUNCHED') {
+          resetSimulation();
+        }
+        state.phase = 'RUNNING';
+        state.latchPullAnim = 1.0;
+        state.paused = false;
+        const btnPause = document.getElementById('btn-pause');
+        if (btnPause) btnPause.textContent = '一時停止';
+        updateStatusBadge('RUNNING (射出演算中)', 'sky');
+      }
+
+      function calcFrictionForce(vel, mass, mu) {
+        const g = 9.80665;
+        const maxF = mu * mass * g;
+        if (maxF <= 0) return 0;
+        const vEps = 0.015;
+        if (Math.abs(vel) < vEps) return -(vel / vEps) * maxF;
+        return -Math.sign(vel) * maxF;
+      }
+
+      function stepPhysics(dt) {
+        if (state.paused) return;
+        const clampedDt = Math.min(dt, 0.033);
+
+        // ラッチ引き下げ視覚アニメーションの減衰
+        if (state.latchPullAnim > 0) {
+          state.latchPullAnim = Math.max(0, state.latchPullAnim - clampedDt * 2.8);
+        }
+
+        // ラッチ保持中は本体・ピストン・青い丸をロック
+        if (state.phase === 'LATCHED') {
+          state.xBody = LATCHED_BODY_X;
+          state.xPiston = LATCHED_BODY_X + params.pistonOffsetMm * 0.001;
+          state.xBall = INITIAL_BALL_X;
+          state.vBody = 0;
+          state.vPiston = 0;
+          state.vBall = 0;
+          state.currentNetForce =
+            params.pushK * (params.pushPreloadMm * 0.001) +
+            params.pullK * (params.pullStretchMm * 0.001);
+          return;
+        }
+
+        const subSteps = 28;
+        const h = clampedDt / subSteps;
+
+        const preloadPush = params.pushPreloadMm * 0.001;
+        const preloadPull = params.pullStretchMm * 0.001;
+        const pistonInitOffset = params.pistonOffsetMm * 0.001;
+
+        // 押しバネが最大解放される有効ストローク基準
+        const bodyTravelFromLatch = state.xBody - LATCHED_BODY_X;
+
+        for (let s = 0; s < subSteps; s++) {
+          state.time += h;
+
+          // 1) 左側押しバネ（右方向 '+' に本体を押す）
+          const pushCompression = Math.max(0, preloadPush - Math.max(0, bodyTravelFromLatch * 0.65));
+          const fPush = params.pushK * pushCompression - params.pushDamp * state.vBody * 0.35;
+
+          // 2) 右側引きバネ（上部マウントを右壁側へ引く：xPiston が右壁に近づくほど引張力が減り、左へずれるほど強まる）
+          const rightAnchorDist = Math.max(0.1, RIGHT_WALL_X - LATCHED_BODY_X);
+          const pullStretch = Math.max(0, preloadPull + (LATCHED_BODY_X - state.xPiston) * 0.85);
+          const fPull = params.pullK * pullStretch - params.pullDamp * state.vPiston * 0.35;
+
+          // 3) 上部ピストンバネ（本体に対する相対変位・相対速度の復元力）
+          const relX = state.xPiston - (state.xBody + pistonInitOffset);
+          const relV = state.vPiston - state.vBody;
+          const fPistonSpring = -params.pistonK * relX - params.pistonDamp * relV;
+
+          // 本体合力（押しバネ力 + ピストンバネの反作用 - レール摩擦）
+          const fBodyFrict = calcFrictionForce(state.vBody, params.bodyMass, params.friction);
+          const fBodyNet = fPush - fPistonSpring + fBodyFrict;
+          const aBody = fBodyNet / params.bodyMass;
+
+          // 上部ピストン合力（右側引きバネ力 + ピストンバネ力）
+          const fPistonNet = fPull + fPistonSpring;
+          const aPiston = fPistonNet / params.pistonMass;
+
+          // 青い丸合力（レール転がり/滑り摩擦のみ、衝突時はインパルスで加速）
+          const fBallFrict = calcFrictionForce(state.vBall, params.ballMass, params.friction * 0.45);
+          const aBall = fBallFrict / params.ballMass;
+
+          state.vBody += aBody * h;
+          state.vPiston += aPiston * h;
+          state.vBall += aBall * h;
+
+          state.xBody += state.vBody * h;
+          state.xPiston += state.vPiston * h;
+          state.xBall += state.vBall * h;
+
+          // 本体と青い丸の衝突判定（本体右面は xBody + 0.36）
+          const bodyRightFace = state.xBody + 0.36;
+          const ballRadius = getBallRadiusMeters();
+          const ballLeftEdge = state.xBall - ballRadius;
+
+          if (ballLeftEdge < bodyRightFace) {
+            const overlap = bodyRightFace - ballLeftEdge;
+            const totalM = params.bodyMass + params.ballMass;
+            state.xBody -= overlap * (params.ballMass / totalM);
+            state.xBall += overlap * (params.bodyMass / totalM);
+
+            if (state.vBody > state.vBall) {
+              const relImpactV = state.vBody - state.vBall;
+              const j = (1.0 + params.restitution) * relImpactV / (1.0 / params.bodyMass + 1.0 / params.ballMass);
+              state.vBody -= j / params.bodyMass;
+              state.vBall += j / params.ballMass;
+              if (state.phase === 'RUNNING') {
+                state.phase = 'LAUNCHED';
+                updateStatusBadge('LAUNCHED (青い丸 射出済)', 'amber');
+              }
+            }
+          }
+
+          // 右壁ストッパー制限
+          if (state.xBall + ballRadius >= BALL_STOP_X) {
+            state.xBall = BALL_STOP_X - ballRadius;
+            if (state.vBall > 0) {
+              state.vBall = -state.vBall * params.restitution * 0.4;
+              if (Math.abs(state.vBall) < 0.05) state.vBall = 0;
+            }
+          }
+          if (state.xBody + 0.36 >= BALL_STOP_X - ballRadius * 2) {
+            state.xBody = BALL_STOP_X - ballRadius * 2 - 0.36;
+            if (state.vBody > 0) state.vBody = -state.vBody * 0.25;
+          }
+
+          // 転がり回転角更新
+          state.ballSpin -= (state.vBall * h) / Math.max(ballRadius, 0.01);
+
+          if (state.vBall > state.peakBallVel) {
+            state.peakBallVel = state.vBall;
+          }
+          state.currentNetForce = fBodyNet + fPistonNet;
+        }
+
+        state.history.push({
+          t: state.time,
+          vBall: state.vBall,
+          vBody: state.vBody,
+          force: state.currentNetForce
+        });
+        if (state.history.length > state.maxHistory) {
+          state.history.shift();
+        }
+
+        if (params.autoFire && state.phase === 'LAUNCHED') {
+          state.autoFireTimer += clampedDt;
+          if (state.autoFireTimer > 1.15) {
+            state.autoFireTimer = 0;
+            pullLatchToStart();
+          }
+        }
+      }
+
+      // =========================================================================
+      // 2. Three.js シーン & カスタム GLSL シェーダー
+      // =========================================================================
+      const canvas = document.getElementById('sim-canvas');
+      const container = document.getElementById('canvas-container');
+
+      let renderer, scene, camera, controls;
+      let bodyGroup, pistonMesh, blueBallMesh, latchGroup;
+      let pushSpringMesh, pullSpringMesh, pistonSpringMesh;
+      let pushSpringUniforms, pullSpringUniforms, pistonSpringUniforms;
+      let bodyUniforms, pistonUniforms, blueBallUniforms, bedUniforms;
+      let hasThree = typeof THREE !== 'undefined';
+
+      function physToWorldX(x) {
+        return x * 2.15;
+      }
+
+      function createMachinedMetalMaterial(baseHex, accentHex, metallic = 0.85, isBall = false) {
+        const uniforms = {
+          uBaseColor: { value: new THREE.Color(baseHex) },
+          uAccentColor: { value: new THREE.Color(accentHex) },
+          uLightDir: { value: new THREE.Vector3(0.55, 0.85, 0.65).normalize() },
+          uMetallic: { value: metallic },
+          uStress: { value: 0.0 },
+          uHeatmap: { value: 0.0 },
+          uIsBall: { value: isBall ? 1.0 : 0.0 },
+          uTime: { value: 0.0 }
+        };
+
+        const material = new THREE.ShaderMaterial({
+          uniforms,
+          vertexShader: /* glsl */ `
+            varying vec3 vNormalW;
+            varying vec3 vPosW;
+            varying vec3 vLocalPos;
+
+            void main() {
+              vLocalPos = position;
+              vec4 worldPos = modelMatrix * vec4(position, 1.0);
+              vPosW = worldPos.xyz;
+              vNormalW = normalize(mat3(modelMatrix) * normal);
+              gl_Position = projectionMatrix * viewMatrix * worldPos;
+            }
+          `,
+          fragmentShader: /* glsl */ `
+            uniform vec3 uBaseColor;
+            uniform vec3 uAccentColor;
+            uniform vec3 uLightDir;
+            uniform float uMetallic;
+            uniform float uStress;
+            uniform float uHeatmap;
+            uniform float uIsBall;
+            uniform float uTime;
+
+            varying vec3 vNormalW;
+            varying vec3 vPosW;
+            varying vec3 vLocalPos;
+
+            float hash(vec2 p) {
+              return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+            }
+
+            vec3 heatColor(float t) {
+              t = clamp(t, 0.0, 1.0);
+              vec3 c0 = vec3(0.10, 0.25, 0.90);
+              vec3 c1 = vec3(0.10, 0.85, 0.65);
+              vec3 c2 = vec3(0.98, 0.80, 0.15);
+              vec3 c3 = vec3(0.96, 0.18, 0.22);
+              if (t < 0.33) return mix(c0, c1, t / 0.33);
+              if (t < 0.66) return mix(c1, c2, (t - 0.33) / 0.33);
+              return mix(c2, c3, (t - 0.66) / 0.34);
+            }
+
+            void main() {
+              vec3 N = normalize(vNormalW);
+              vec3 V = normalize(cameraPosition - vPosW);
+              vec3 L = normalize(uLightDir);
+              vec3 H = normalize(L + V);
+
+              float grain = (hash(vec2(floor(vLocalPos.y * 160.0), floor(vLocalPos.z * 160.0))) - 0.5) * 0.08;
+              float diff = max(dot(N, L), 0.0);
+              float spec = pow(max(dot(N, H), 0.0), mix(28.0, 96.0, uMetallic)) * (0.35 + 0.65 * uMetallic);
+              float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+
+              vec3 ambient = mix(vec3(0.06, 0.08, 0.14), vec3(0.24, 0.30, 0.40), N.y * 0.5 + 0.5);
+              vec3 baseCol = uBaseColor + vec3(grain);
+
+              // 青い丸（uIsBall > 0.5）は鮮やかなロイヤルブルー＋クリアコート光沢
+              if (uIsBall > 0.5) {
+                baseCol = mix(vec3(0.03, 0.28, 0.88), vec3(0.14, 0.58, 1.0), 0.45 + 0.35 * sin(vLocalPos.x * 25.0 + vLocalPos.y * 25.0));
+              }
+
+              vec3 shaded = baseCol * (ambient + diff * 0.88) + vec3(spec) * mix(vec3(0.85), uAccentColor, 0.25) + uAccentColor * fresnel * 0.30;
+
+              // 応力ヒートマップオーバーレイ
+              if (uHeatmap > 0.5) {
+                shaded = mix(shaded, heatColor(uStress), 0.72);
+              } else {
+                shaded += uAccentColor * clamp(uStress, 0.0, 1.0) * 0.25;
+              }
+
+              gl_FragColor = vec4(shaded, 1.0);
+            }
+          `
+        });
+
+        return { material, uniforms };
+      }
+
+      function createHelicalSpringMesh(coilTurns, coilRadius, wireRadius, colorHex, glowHex) {
+        const radialSegs = 14;
+        const tubularSegs = coilTurns * 26;
+        const geometry = new THREE.BufferGeometry();
+        const positions = [];
+        const normals = [];
+        const indices = [];
+
+        for (let i = 0; i <= tubularSegs; i++) {
+          const t = i / tubularSegs;
+          const angle = t * coilTurns * Math.PI * 2.0;
+          const cx = t;
+          const cy = Math.cos(angle) * coilRadius;
+          const cz = Math.sin(angle) * coilRadius;
+
+          const tx = 1.0 / Math.max(coilTurns * Math.PI * 2.0 * coilRadius, 0.001);
+          const tangent = new THREE.Vector3(tx, -Math.sin(angle), Math.cos(angle)).normalize();
+          const radialOut = new THREE.Vector3(0, Math.cos(angle), Math.sin(angle)).normalize();
+          const binormal = new THREE.Vector3().crossVectors(tangent, radialOut).normalize();
+
+          for (let j = 0; j <= radialSegs; j++) {
+            const phi = (j / radialSegs) * Math.PI * 2.0;
+            const n = new THREE.Vector3()
+              .addScaledVector(radialOut, Math.cos(phi))
+              .addScaledVector(binormal, Math.sin(phi))
+              .normalize();
+            positions.push(cx + n.x * wireRadius, cy + n.y * wireRadius, cz + n.z * wireRadius);
+            normals.push(n.x, n.y, n.z);
+          }
+        }
+
+        const stride = radialSegs + 1;
+        for (let i = 0; i < tubularSegs; i++) {
+          for (let j = 0; j < radialSegs; j++) {
+            const a = i * stride + j;
+            const b = (i + 1) * stride + j;
+            const c = (i + 1) * stride + (j + 1);
+            const d = i * stride + (j + 1);
+            indices.push(a, b, d, b, c, d);
+          }
+        }
+
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+        geometry.setIndex(indices);
+
+        const uniforms = {
+          uStartPos: { value: new THREE.Vector3(-3, 0.4, 0) },
+          uEndPos: { value: new THREE.Vector3(-1, 0.4, 0) },
+          uBaseColor: { value: new THREE.Color(colorHex) },
+          uGlowColor: { value: new THREE.Color(glowHex) },
+          uStrain: { value: 0.0 },
+          uHeatmap: { value: 0.0 },
+          uLightDir: { value: new THREE.Vector3(0.55, 0.85, 0.65).normalize() }
+        };
+
+        const material = new THREE.ShaderMaterial({
+          uniforms,
+          vertexShader: /* glsl */ `
+            uniform vec3 uStartPos;
+            uniform vec3 uEndPos;
+            uniform float uStrain;
+
+            varying vec3 vNormalW;
+            varying vec3 vPosW;
+            varying float vStrain;
+
+            void main() {
+              float t = clamp(position.x, 0.0, 1.0);
+              vec3 axisVec = uEndPos - uStartPos;
+              float spanLen = max(length(axisVec), 0.05);
+              vec3 dirX = axisVec / spanLen;
+
+              vec3 refUp = abs(dirX.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+              vec3 dirY = normalize(cross(refUp, dirX));
+              vec3 dirZ = cross(dirX, dirY);
+
+              float bulge = 1.0 + clamp(-uStrain, -0.4, 0.6) * 0.14;
+              vec3 deformed = dirX * (t * spanLen) + dirY * (position.y * bulge) + dirZ * (position.z * bulge);
+
+              vec4 worldPos = modelMatrix * vec4(uStartPos + deformed, 1.0);
+              vPosW = worldPos.xyz;
+
+              mat3 rotMat = mat3(dirX, dirY, dirZ);
+              vNormalW = normalize(mat3(modelMatrix) * (rotMat * normal));
+              vStrain = abs(uStrain);
+
+              gl_Position = projectionMatrix * viewMatrix * worldPos;
+            }
+          `,
+          fragmentShader: /* glsl */ `
+            uniform vec3 uBaseColor;
+            uniform vec3 uGlowColor;
+            uniform float uHeatmap;
+            uniform vec3 uLightDir;
+
+            varying vec3 vNormalW;
+            varying vec3 vPosW;
+            varying float vStrain;
+
+            void main() {
+              vec3 N = normalize(vNormalW);
+              vec3 V = normalize(cameraPosition - vPosW);
+              vec3 L = normalize(uLightDir);
+              vec3 H = normalize(L + V);
+
+              float diff = max(dot(N, L), 0.0);
+              float spec = pow(max(dot(N, H), 0.0), 64.0);
+              float rim = pow(1.0 - max(dot(N, V), 0.0), 2.5);
+
+              float s = clamp(vStrain, 0.0, 1.5);
+              vec3 col = mix(uBaseColor, uGlowColor, clamp(s * 0.7, 0.0, 1.0));
+              if (uHeatmap > 0.5) {
+                col = mix(vec3(0.15, 0.85, 0.55), vec3(0.98, 0.18, 0.22), clamp(s, 0.0, 1.0));
+              }
+
+              vec3 finalColor = col * (0.24 + diff * 0.85) + vec3(0.95) * spec * 0.65 + uGlowColor * rim * 0.25;
+              gl_FragColor = vec4(finalColor, 1.0);
+            }
+          `
+        });
+
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.frustumCulled = false;
+        return { mesh, uniforms };
+      }
+
+      function initThreeScene() {
+        if (!hasThree) return;
+
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x090d16);
+        scene.fog = new THREE.FogExp2(0x090d16, 0.042);
+
+        const width = container.clientWidth || window.innerWidth;
+        const height = container.clientHeight || window.innerHeight;
+
+        camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
+        camera.position.set(0.25, 2.25, 6.2);
+
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(width, height);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+
+        if (typeof THREE.OrbitControls === 'function') {
+          controls = new THREE.OrbitControls(camera, renderer.domElement);
+          controls.enableDamping = true;
+          controls.dampingFactor = 0.06;
+          controls.target.set(0.25, 0.62, 0);
+          controls.maxPolarAngle = Math.PI * 0.49;
+          controls.minDistance = 1.4;
+          controls.maxDistance = 16.0;
+        }
+
+        const bedMat = createMachinedMetalMaterial('#1e293b', '#38bdf8', 0.82, false);
+        const railMat = createMachinedMetalMaterial('#94a3b8', '#e2e8f0', 0.95, false);
+        const bodyMat = createMachinedMetalMaterial('#cbd5e1', '#38bdf8', 0.85, false);
+        const pistonMat = createMachinedMetalMaterial('#334155', '#10b981', 0.88, false);
+        const ballMat = createMachinedMetalMaterial('#1d4ed8', '#60a5fa', 0.72, true);
+
+        bedUniforms = bedMat.uniforms;
+        bodyUniforms = bodyMat.uniforms;
+        pistonUniforms = pistonMat.uniforms;
+        blueBallUniforms = ballMat.uniforms;
+
+        const grid = new THREE.GridHelper(24, 48, 0x1e3a5f, 0x111c2e);
+        grid.position.y = -0.02;
+        scene.add(grid);
+
+        // 下部レールベッド
+        const bedMesh = new THREE.Mesh(new THREE.BoxGeometry(11.2, 0.22, 1.7), bedMat.material);
+        bedMesh.position.set(0.45, -0.11, 0);
+        scene.add(bedMesh);
+
+        [-0.42, 0.42].forEach((zOff) => {
+          const rail = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.08, 0.11), railMat.material);
+          rail.position.set(0.45, 0.04, zOff);
+          scene.add(rail);
+        });
+
+        // 左側固定壁（押しバネの左端アンカー）
+        const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.15, 1.1), bedMat.material);
+        leftWall.position.set(physToWorldX(LEFT_WALL_X) - 0.55, 0.575, 0);
+        scene.add(leftWall);
+
+        // 右側垂直壁（引きバネの右端アンカー＆終端壁）
+        const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.75, 1.25), bedMat.material);
+        rightWall.position.set(physToWorldX(RIGHT_WALL_X) + 0.45, 0.875, 0);
+        scene.add(rightWall);
+
+        // 本体キャリッジ（スケッチの中央ブロック）
+        bodyGroup = new THREE.Group();
+        const bodyMesh = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.56, 0.92), bodyMat.material);
+        bodyMesh.position.y = 0.36;
+        bodyGroup.add(bodyMesh);
+        scene.add(bodyGroup);
+
+        // 下部ラッチピン（「↓ひっぱるとスタート」）
+        latchGroup = new THREE.Group();
+        const latchPin = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.42, 16), railMat.material);
+        latchPin.position.set(0, -0.14, 0.46);
+        latchGroup.add(latchPin);
+        const latchKnob = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.18), bodyMat.material);
+        latchKnob.position.set(0, -0.35, 0.46);
+        latchGroup.add(latchKnob);
+        scene.add(latchGroup);
+
+        // 上部ピストン/マウントブロック（スケッチ上面のブロック）
+        pistonMesh = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.24, 0.46), pistonMat.material);
+        pistonMesh.position.y = 0.76;
+        scene.add(pistonMesh);
+
+        // 飛ばす青い丸（スケッチ右前の青い丸）
+        blueBallMesh = new THREE.Mesh(new THREE.SphereGeometry(0.24, 32, 24), ballMat.material);
+        blueBallMesh.position.y = 0.32;
+        scene.add(blueBallMesh);
+
+        // 3種のコイルスプリング（左押しバネ / 上部ピストンバネ / 右引きバネ）
+        const pushObj = createHelicalSpringMesh(9, 0.19, 0.036, '#0284c7', '#38bdf8');
+        pushSpringMesh = pushObj.mesh;
+        pushSpringUniforms = pushObj.uniforms;
+        scene.add(pushSpringMesh);
+
+        const pistonObj = createHelicalSpringMesh(6, 0.09, 0.022, '#059669', '#34d399');
+        pistonSpringMesh = pistonObj.mesh;
+        pistonSpringUniforms = pistonObj.uniforms;
+        scene.add(pistonSpringMesh);
+
+        const pullObj = createHelicalSpringMesh(13, 0.14, 0.032, '#d97706', '#fbbf24');
+        pullSpringMesh = pullObj.mesh;
+        pullSpringUniforms = pullObj.uniforms;
+        scene.add(pullSpringMesh);
+      }
+
+      function syncVisualsWithPhysics() {
+        if (!hasThree || !renderer) return;
+
+        const wBodyX = physToWorldX(state.xBody);
+        const wPistonX = physToWorldX(state.xPiston);
+        const wBallX = physToWorldX(state.xBall);
+
+        bodyGroup.position.x = wBodyX;
+
+        // ラッチは待機中は本体底面を保持し、発射時に下へ引き抜かれる
+        latchGroup.position.x = physToWorldX(LATCHED_BODY_X) - 0.18;
+        latchGroup.position.y = -state.latchPullAnim * 0.55;
+
+        // 上部ピストン位置
+        pistonMesh.position.x = wPistonX;
+
+        // 青い丸の半径スケールと転がり回転
+        const ballRadiusWorld = Math.max(0.12, getBallRadiusMeters() * 2.15);
+        const scaleRatio = ballRadiusWorld / 0.24;
+        blueBallMesh.scale.setScalar(scaleRatio);
+        blueBallMesh.position.set(wBallX, 0.08 + ballRadiusWorld, 0);
+        blueBallMesh.rotation.z = state.ballSpin;
+
+        // 左押しバネ（左固定壁内面 -> 本体左面）
+        const leftWallInnerX = physToWorldX(LEFT_WALL_X) - 0.43;
+        pushSpringUniforms.uStartPos.value.set(leftWallInnerX, 0.36, 0);
+        pushSpringUniforms.uEndPos.value.set(wBodyX - 0.39, 0.36, 0);
+        pushSpringUniforms.uStrain.value = (state.xBody - LATCHED_BODY_X) * 2.2;
+
+        // 上部ピストンバネ（本体上面左寄り -> 上部ピストン左面）
+        pistonSpringUniforms.uStartPos.value.set(wBodyX - 0.30, 0.76, 0);
+        pistonSpringUniforms.uEndPos.value.set(wPistonX - 0.15, 0.76, 0);
+        pistonSpringUniforms.uStrain.value = (state.xPiston - state.xBody) * 3.0;
+
+        // 右引きバネ（上部ピストン右面 -> 右垂直壁）
+        const rightWallInnerX = physToWorldX(RIGHT_WALL_X) + 0.31;
+        pullSpringUniforms.uStartPos.value.set(wPistonX + 0.15, 0.76, 0);
+        pullSpringUniforms.uEndPos.value.set(rightWallInnerX, 0.76, 0);
+        pullSpringUniforms.uStrain.value = (LATCHED_BODY_X - state.xPiston) * 2.0;
+
+        // ヒートマップ＆応力ユニフォーム
+        const hm = params.heatmap ? 1.0 : 0.0;
+        const bodyStress = Math.min(1.0, Math.abs(state.vBody) / 5.5);
+        const pistonStress = Math.min(1.0, Math.abs(state.vPiston - state.vBody) / 3.5);
+        const ballStress = Math.min(1.0, Math.abs(state.vBall) / 7.0);
+
+        [bodyUniforms, pistonUniforms, blueBallUniforms, bedUniforms].forEach((u) => {
+          u.uHeatmap.value = hm;
+          u.uTime.value = state.time;
+        });
+        bodyUniforms.uStress.value = bodyStress;
+        pistonUniforms.uStress.value = pistonStress;
+        blueBallUniforms.uStress.value = ballStress;
+
+        pushSpringUniforms.uHeatmap.value = hm;
+        pistonSpringUniforms.uHeatmap.value = hm;
+        pullSpringUniforms.uHeatmap.value = hm;
+
+        if (controls) controls.update();
+        renderer.render(scene, camera);
+      }
+
+      // =========================================================================
+      // 3. テレメトリ＆波形グラフ
+      // =========================================================================
+      const graphCanvas = document.getElementById('graph-canvas');
+      const graphCtx = graphCanvas ? graphCanvas.getContext('2d') : null;
+
+      function resizeGraphCanvas() {
+        if (!graphCanvas || !graphCtx) return;
+        const rect = graphCanvas.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        graphCanvas.width = Math.max(1, Math.floor(rect.width * dpr));
+        graphCanvas.height = Math.max(1, Math.floor(rect.height * dpr));
+        graphCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      function drawGraph() {
+        if (!graphCanvas || !graphCtx) return;
+        const w = graphCanvas.clientWidth || 320;
+        const h = graphCanvas.clientHeight || 96;
+        graphCtx.clearRect(0, 0, w, h);
+
+        graphCtx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+        graphCtx.lineWidth = 1;
+        for (let i = 1; i < 4; i++) {
+          const y = (h / 4) * i;
+          graphCtx.beginPath();
+          graphCtx.moveTo(0, y);
+          graphCtx.lineTo(w, y);
+          graphCtx.stroke();
+        }
+
+        const hist = state.history;
+        if (hist.length < 2) return;
+
+        let maxV = 2.0;
+        let maxF = 150.0;
+        for (let i = 0; i < hist.length; i++) {
+          maxV = Math.max(maxV, Math.abs(hist[i].vBall), Math.abs(hist[i].vBody));
+          maxF = Math.max(maxF, Math.abs(hist[i].force));
+        }
+
+        const plot = (getter, scaleMax, color, width) => {
+          graphCtx.strokeStyle = color;
+          graphCtx.lineWidth = width;
+          graphCtx.beginPath();
+          for (let i = 0; i < hist.length; i++) {
+            const x = (i / (state.maxHistory - 1)) * w;
+            const norm = Math.max(0, Math.min(1, getter(hist[i]) / scaleMax));
+            const y = h * 0.84 - norm * (h * 0.70);
+            if (i === 0) graphCtx.moveTo(x, y);
+            else graphCtx.lineTo(x, y);
+          }
+          graphCtx.stroke();
+        };
+
+        plot((d) => d.force, maxF, 'rgba(251, 191, 36, 0.75)', 1.3);
+        plot((d) => d.vBody, maxV, 'rgba(226, 232, 240, 0.85)', 1.5);
+        plot((d) => d.vBall, maxV, '#38bdf8', 2.1);
+      }
+
+      function updateTelemetryUI() {
+        const vBall = state.vBall;
+        const vPeak = state.peakBallVel;
+        const ke = 0.5 * params.ballMass * vBall * vBall;
+
+        document.getElementById('val-vel-inst').innerHTML = `${vBall.toFixed(3)} <span class="text-xs font-normal">m/s</span>`;
+        document.getElementById('val-vel-alt').textContent = `${vBall.toFixed(2)} mm/ms · ${(vBall * 3.6).toFixed(1)} km/h`;
+
+        document.getElementById('val-vel-peak').innerHTML = `${vPeak.toFixed(3)} <span class="text-xs font-normal">m/s</span>`;
+        document.getElementById('val-vel-peak-alt').textContent = `${vPeak.toFixed(2)} mm/ms · ${(vPeak * 3.6).toFixed(1)} km/h`;
+
+        document.getElementById('val-body-vel').textContent = `${state.vBody.toFixed(2)} m/s`;
+        document.getElementById('val-piston-vel').textContent = `${(state.vPiston - state.vBody).toFixed(2)} m/s`;
+        document.getElementById('val-ke').textContent = `${ke.toFixed(2)} J`;
+
+        drawGraph();
+      }
+
+      function updateStatusBadge(text, tone) {
+        const badge = document.getElementById('sim-status-badge');
+        if (!badge) return;
+        badge.textContent = text;
+        badge.className = 'mono text-[10px] px-2 py-0.5 rounded-full border ';
+        if (tone === 'sky') {
+          badge.className += 'bg-sky-500/15 text-sky-300 border-sky-500/35';
+        } else if (tone === 'amber') {
+          badge.className += 'bg-amber-500/15 text-amber-300 border-amber-500/35';
+        } else {
+          badge.className += 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35';
+        }
+      }
+
+      // =========================================================================
+      // 4. 入力バインディング・プリセット・カメラ・キーボード
+      // =========================================================================
+      const bindings = [
+        { rangeId: 'push-k', numId: 'num-push-k', key: 'pushK' },
+        { rangeId: 'push-preload', numId: 'num-push-preload', key: 'pushPreloadMm' },
+        { rangeId: 'push-damp', numId: 'num-push-damp', key: 'pushDamp' },
+        { rangeId: 'pull-k', numId: 'num-pull-k', key: 'pullK' },
+        { rangeId: 'pull-stretch', numId: 'num-pull-stretch', key: 'pullStretchMm' },
+        { rangeId: 'pull-damp', numId: 'num-pull-damp', key: 'pullDamp' },
+        { rangeId: 'body-mass', numId: 'num-body-mass', key: 'bodyMass' },
+        { rangeId: 'piston-mass', numId: 'num-piston-mass', key: 'pistonMass' },
+        { rangeId: 'piston-k', numId: 'num-piston-k', key: 'pistonK' },
+        { rangeId: 'piston-offset', numId: 'num-piston-offset', key: 'pistonOffsetMm' },
+        { rangeId: 'piston-damp', numId: 'num-piston-damp', key: 'pistonDamp' },
+        { rangeId: 'ball-mass', numId: 'num-ball-mass', key: 'ballMass' },
+        { rangeId: 'ball-radius', numId: 'num-ball-radius', key: 'ballRadiusMm' },
+        { rangeId: 'restitution', numId: 'num-restitution', key: 'restitution' },
+        { rangeId: 'friction', numId: 'num-friction', key: 'friction' }
+      ];
+
+      function syncInputsFromParams() {
+        bindings.forEach(({ rangeId, numId, key }) => {
+          const rEl = document.getElementById(rangeId);
+          const nEl = document.getElementById(numId);
+          if (rEl) rEl.value = params[key];
+          if (nEl) nEl.value = params[key];
+        });
+      }
+
+      bindings.forEach(({ rangeId, numId, key }) => {
+        const rEl = document.getElementById(rangeId);
+        const nEl = document.getElementById(numId);
+
+        const applyVal = (raw) => {
+          const val = parseFloat(raw);
+          if (Number.isNaN(val)) return;
+          const min = rEl ? parseFloat(rEl.min) : -Infinity;
+          const max = rEl ? parseFloat(rEl.max) : Infinity;
+          const clamped = Math.max(min, Math.min(max, val));
+          params[key] = clamped;
+          if (rEl) rEl.value = clamped;
+          if (nEl) nEl.value = clamped;
+          if (state.phase === 'LATCHED') resetSimulation();
+        };
+
+        if (rEl) rEl.addEventListener('input', (e) => applyVal(e.target.value));
+        if (nEl) nEl.addEventListener('change', (e) => applyVal(e.target.value));
+      });
+
+      const presets = {
+        snap_launch: {
+          pushK: 13500, pushPreloadMm: 115, pushDamp: 3.0,
+          pullK: 1800, pullStretchMm: 45, pullDamp: 4.5,
+          bodyMass: 1.1, pistonMass: 0.45, pistonK: 6500, pistonOffsetMm: 10, pistonDamp: 2.5,
+          ballMass: 0.30, ballRadiusMm: 34, restitution: 0.92, friction: 0.015
+        },
+        pull_assist: {
+          pushK: 4500, pushPreloadMm: 65, pushDamp: 5.0,
+          pullK: 11500, pullStretchMm: 110, pullDamp: 6.0,
+          bodyMass: 1.5, pistonMass: 0.85, pistonK: 4800, pistonOffsetMm: 22, pistonDamp: 4.0,
+          ballMass: 0.45, ballRadiusMm: 40, restitution: 0.88, friction: 0.025
+        },
+        piston_whip: {
+          pushK: 6800, pushPreloadMm: 85, pushDamp: 4.0,
+          pullK: 3600, pullStretchMm: 70, pullDamp: 5.0,
+          bodyMass: 2.2, pistonMass: 1.8, pistonK: 1400, pistonOffsetMm: -25, pistonDamp: 1.2,
+          ballMass: 0.50, ballRadiusMm: 42, restitution: 0.90, friction: 0.02
+        }
+      };
+
+      document.querySelectorAll('.preset-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const p = presets[btn.getAttribute('data-preset')];
+          if (!p) return;
+          Object.assign(params, p);
+          syncInputsFromParams();
+          resetSimulation();
+          pullLatchToStart();
+        });
+      });
+
+      document.getElementById('btn-fire').addEventListener('click', pullLatchToStart);
+      document.getElementById('btn-reset').addEventListener('click', resetSimulation);
+
+      document.getElementById('btn-pause').addEventListener('click', (e) => {
+        state.paused = !state.paused;
+        e.currentTarget.textContent = state.paused ? '再開' : '一時停止';
+      });
+
+      document.getElementById('btn-autofire').addEventListener('click', (e) => {
+        params.autoFire = !params.autoFire;
+        const on = params.autoFire;
+        e.currentTarget.setAttribute('data-active', String(on));
+        e.currentTarget.textContent = on ? '🔁 自動サイクル: ON' : '🔁 自動サイクル: OFF';
+        e.currentTarget.className = on
+          ? 'px-3 py-1.5 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/35 text-emerald-300 font-semibold text-xs sm:text-sm border border-emerald-400/50 transition cursor-pointer'
+          : 'px-3 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 font-medium text-xs sm:text-sm border border-slate-600/40 transition cursor-pointer';
+        if (on && state.phase === 'LATCHED') pullLatchToStart();
+      });
+
+      document.getElementById('btn-heatmap').addEventListener('click', (e) => {
+        params.heatmap = !params.heatmap;
+        const on = params.heatmap;
+        e.currentTarget.setAttribute('data-active', String(on));
+        e.currentTarget.textContent = on ? '🔥 応力ヒートマップ: ON' : '🔥 応力ヒートマップ: OFF';
+        e.currentTarget.className = on
+          ? 'px-3 py-1.5 rounded-lg bg-rose-500/25 hover:bg-rose-500/35 text-rose-200 font-semibold text-xs sm:text-sm border border-rose-400/50 transition cursor-pointer'
+          : 'px-3 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-rose-300 font-medium text-xs sm:text-sm border border-rose-500/30 transition cursor-pointer';
+      });
+
+      const drawer = document.getElementById('control-drawer');
+      let drawerVisible = true;
+      document.getElementById('btn-toggle-ui').addEventListener('click', () => {
+        drawerVisible = !drawerVisible;
+        drawer.classList.toggle('translate-x-[115%]', !drawerVisible);
+        drawer.classList.toggle('translate-x-0', drawerVisible);
+      });
+
+      document.querySelectorAll('.cam-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (!camera || !controls) return;
+          const mode = btn.getAttribute('data-cam');
+          document.querySelectorAll('.cam-btn').forEach((b) => {
+            b.className = 'cam-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700 transition cursor-pointer whitespace-nowrap';
+          });
+          btn.className = 'cam-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-sky-500/25 text-sky-300 border border-sky-400/40 transition cursor-pointer whitespace-nowrap';
+
+          if (mode === 'overview') {
+            camera.position.set(0.25, 2.25, 6.2);
+            controls.target.set(0.25, 0.62, 0);
+          } else if (mode === 'launch') {
+            camera.position.set(1.35, 1.25, 2.8);
+            controls.target.set(1.15, 0.45, 0);
+          } else if (mode === 'latch') {
+            camera.position.set(-1.35, 1.25, 2.9);
+            controls.target.set(-1.35, 0.42, 0);
+          } else if (mode === 'side') {
+            camera.position.set(0.35, 0.78, 8.0);
+            controls.target.set(0.35, 0.50, 0);
+          }
+          controls.update();
+        });
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+        if (e.code === 'Space') {
+          e.preventDefault();
+          pullLatchToStart();
+        } else if (e.key === 'r' || e.key === 'R') {
+          resetSimulation();
+        }
+      });
+
+      function handleResize() {
+        resizeGraphCanvas();
+        if (!hasThree || !renderer || !camera) return;
+        const w = container.clientWidth || window.innerWidth;
+        const h = container.clientHeight || window.innerHeight;
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h);
+      }
+      window.addEventListener('resize', handleResize);
+
+      // =========================================================================
+      // 5. メインループ
+      // =========================================================================
+      let lastFrameTime = performance.now();
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = (now - lastFrameTime) * 0.001;
+        lastFrameTime = now;
+
+        stepPhysics(dt);
+        syncVisualsWithPhysics();
+        updateTelemetryUI();
+      }
+
+      window.addEventListener('load', () => {
+        resizeGraphCanvas();
+        initThreeScene();
+        syncInputsFromParams();
+        resetSimulation();
+        lastFrameTime = performance.now();
+        requestAnimationFrame(animate);
+      });
+    })();
+  </script>
+</body>
+</html>
